@@ -5,8 +5,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ESP32-S3 smart watering system: 6 valves, 6 rain sensors, 1 pump, 1 plant lamp. Time-based learning, Telegram notifications, web interface.
 
 **Stack**: ESP32-S3-N8R2, LittleFS, ArduinoJson 6.21.0, DS3231 RTC (GPIO 14/3), Adafruit NeoPixel
-**Version**: 1.33.2 (config.h:10, `FIRMWARE_VERSION`)
-**Testing**: 75 native unit tests (desktop, no hardware)
+**Version**: 1.33.2 (config.h:11, `FIRMWARE_VERSION`)
+**Testing**: 83 native unit tests (`test/test_native_all.cpp`) (desktop, no hardware)
 
 ## Build & Deploy
 
@@ -58,7 +58,7 @@ All logic lives in `include/*.h` as inline headers. Source files (`src/main.cpp`
 
 **Key modules**:
 - `config.h` — pins, timing constants, per-valve timeouts
-- `StateMachineLogic.h` — pure state machine, returns actions (no hardware ops), 36 tests
+- `StateMachineLogic.h` — pure state machine, returns actions (no hardware ops)
 - `LearningAlgorithm.h` — pure learning math helpers (water level, empty duration)
 - `WateringSystemStateMachine.h` — executes SM actions on hardware (processValve)
 - `WateringSystem.h` — orchestrator: 6 ValveControllers, auto-watering, learning, persistence, safety
@@ -94,12 +94,12 @@ All logic lives in `include/*.h` as inline headers. Source files (`src/main.cpp`
 Binary search/gradient ascent for optimal watering interval per tray. `emptyToFullDuration = BASE_INTERVAL_MS x intervalMultiplier`.
 
 **Algorithm paths** (processLearningData in WateringSystem.h):
-- fill < BASELINE_TOLERANCE(0.70) x baseline → +1.0x (penalty, waters less often)
+- fill < BASELINE_TOLERANCE(0.65) x baseline → +1.0x (penalty, waters less often)
 - fill > baseline → new baseline + 1.0x
 - fill ≈ baseline & stable → -0.5x (only decrease path, waters more often)
 - fill ≈ baseline & changed → +0.25x (fine tune)
 
-**Key constants**: BASE_INTERVAL_MS=86400000 (24h), AUTO_WATERING_MIN_INTERVAL_MS=86400000 (24h floor), BASELINE_TOLERANCE=0.70, consumption smoothing 70/30 weighted avg.
+**Key constants**: BASE_INTERVAL_MS=86400000 (24h), AUTO_WATERING_MIN_INTERVAL_MS=86400000 (24h floor), BASELINE_TOLERANCE=0.65, consumption smoothing 70/30 weighted avg.
 
 **Persistence**: Active file `/learning_data_v1.19.12.json`, old file auto-deleted on boot. Reset calibration by swapping filenames in WateringSystem.h:27-30.
 
@@ -235,7 +235,7 @@ All external services run on a single VPS. SSH: `ssh user1@203.0.113.12`
 2. API 1-6, internal 0-5
 3. Sensors need TWO power signals: valve pin HIGH + GPIO 18 HIGH
 4. `setWateringSystemRef()` BEFORE `setupOta()` or API fails
-5. Watering continues if WiFi/MQTT down (by design)
+5. Watering continues if WiFi/Telegram down (by design)
 6. LittleFS must init before `wateringSystem.init()` (loads persisted data)
 7. millis() overflow ~49 days is handled throughout
 8. Halt mode is NOT persistent across reboots
@@ -246,13 +246,12 @@ All external services run on a single VPS. SSH: `ssh user1@203.0.113.12`
 13. WiFi reconnection must use `WiFi.disconnect(true)` before `WiFi.begin()` — omitting cleanup corrupts the ESP32 WiFi driver
 14. Overflow sensor uses software debouncing (5/7 readings must be LOW) to filter electrical noise
 15. Water level sensor has 11s continuation delay before blocking (allows active cycles to finish)
-16. MQTT outage notifications suppressed for < 10 min (`MQTT_OUTAGE_NOTIFY_THRESHOLD_MS`)
-17. MetricsPusher.h MUST be included LAST in main.cpp (depends on WateringSystem.h). Log routing uses `g_metricsLog` function pointer callback (set in `MetricsPusher::init()`) so headers included before MetricsPusher.h can log without compile-time dependency.
-18. esp32_metrics_proxy.py must bind to 0.0.0.0 (not 127.0.0.1) — Prometheus runs in Docker and reaches it via `host.docker.internal`
+16. MetricsPusher.h MUST be included LAST in main.cpp (depends on WateringSystem.h). Log routing uses `g_metricsLog` function pointer callback (set in `MetricsPusher::init()`) so headers included before MetricsPusher.h can log without compile-time dependency.
+17. esp32_metrics_proxy.py must bind to 0.0.0.0 (not 127.0.0.1) — Prometheus runs in Docker and reaches it via `host.docker.internal`
 
 ## Testing & Debug
 
-**Native tests**: `pio test -e native` — 36 tests covering state transitions, timeouts, learning math, safety scenarios, plant light schedule, per-valve config
+**Native tests**: `pio test -e native` — 83 tests (`test/test_native_all.cpp`) covering state transitions, timeouts, learning math, safety scenarios, plant light schedule, per-valve config
 **HW test firmware**: `platformio run -t upload -e esp32-s3-devkitc-1-test`
 **Serial menu** (115200): H=help, L=LED, P=pump, 1-6/A/Z=valves, R/M/S=sensors, W/N=water level, T/I=RTC, F=full sequence, X=emergency
 **Debug patterns**: ═══ (state), brain (learning), sparkle (baseline), clock (auto), check (success), ERROR (fail)

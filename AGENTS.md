@@ -26,8 +26,8 @@ The repository uses Unity through PlatformIO native tests. Add or update tests i
 
 ## Version Bumping
 Every code change MUST bump the version. Update ALL of these locations:
-1. `include/config.h:10` — `FIRMWARE_VERSION` string (e.g. `"1.20.5"`)
-2. `CLAUDE.md:8` — `**Version**: 1.20.5 (config.h:10)`
+1. `include/config.h:11` — `FIRMWARE_VERSION` string (e.g. `"1.20.5"`)
+2. `CLAUDE.md:8` — `**Version**: 1.20.5 (config.h:11)`
 
 Use the new version in the commit message prefix (e.g. `v1.20.5: ...`). Patch version increments for fixes and small changes; minor version increments for new features.
 
@@ -59,4 +59,4 @@ Loki labels: `{job="esp32", device="watering-system"}`. (Prometheus metric selec
 - Also check tank state: `water level before: X% (empty)` / `WATER LEVEL LOW` blocks watering fleet-wide — a low tank under-waters everything regardless of learning.
 
 ## Plan Execution
-When a written implementation plan is ready (e.g. under `docs/superpowers/plans/`), execute it via **subagent-driven development** (`superpowers:subagent-driven-development`) by default — fresh subagent per task with review between tasks. Do not ask which execution mode to use unless the user explicitly requests inline execution.
+When a written implementation plan is ready (e.g. under `docs/superpowers/plans/`) and its tasks are separable and big enough to repay a subagent's start-up reading, execute it via subagent-driven development (`superpowers:subagent-driven-development`): a fresh subagent per task with review between tasks. Work inline when the plan is small. Do not ask which execution mode to use unless the user explicitly requests one.

@@ -9,7 +9,7 @@ The core of the project is a C++ application built using the PlatformIO framewor
 The system is designed to be highly autonomous and resilient, with features like:
 - **Time-Based Learning:** Automatically adjusts watering frequency based on learned water consumption rates for each plant.
 - **Safety Systems:** Multiple layers of protection, including a master overflow sensor, watering timeouts, and an emergency halt mode.
-- **Remote Control and Monitoring:** Integrates with Telegram for notifications and debugging, and uses MQTT for remote control and status reporting.
+- **Remote Control and Monitoring:** Integrates with Telegram for notifications, debugging and remote control, and exposes an HTTP API for status and control.
 - **Web Interface:** A web-based UI for manual control and over-the-air (OTA) firmware updates.
 
 ## Building and Running
@@ -43,5 +43,5 @@ A full deployment involves cleaning the build, building and uploading the filesy
 
 - **Configuration:** Secret keys and sensitive information (WiFi credentials, API tokens) are stored in `include/secret.h`, which should not be committed to version control.
 - **Environments:** The project maintains a strict separation between production and test code. `src/main.cpp` is for the production firmware, while `src/test-main.cpp` is for a hardware testing and debugging firmware.
-- **MQTT API:** The system is controlled via MQTT commands. The available commands are documented in the `README.md` file.
+- **Remote control:** via Telegram bot commands and the HTTP API (`/api/*`); there is no MQTT client in the firmware.
 - **Web Interface:** The web interface for production is located in `data/web/prod`, and the test dashboard is in `data/web/test`.

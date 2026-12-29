@@ -11,6 +11,7 @@
 #include "SensorDebounce.h"
 #include "FirmwareUpdateLogic.h"
 #include "LearningRestoreV1332.h"
+#include "TimeSyncLogic.h"
 #include <ArduinoJson.h>
 
 using namespace fakeit;
@@ -1248,6 +1249,95 @@ void test_v133_new_valve_fields_reset_by_prepare(void) {
     TEST_ASSERT_EQUAL_UINT32(0, v.partialPumpMs);
 }
 
+// ============================================
+// NTP SYNC TESTS (system epoch = Moscow local time)
+// ============================================
+static const long MSK = 3 * 3600;
+static const unsigned long UTC_2203_MSK = 1798484580UL;  // 2026-12-28 19:03:00 UTC
+
+// trueUtc runs with waitMs(); the answer arrives answerAfterMs after startNtp().
+struct FakeNtpIo {
+    unsigned long trueUtc = UTC_2203_MSK;
+    unsigned long systemEpoch = UTC_2203_MSK + MSK - 600;  // stale by 10 minutes
+    unsigned long rtcEpoch = UTC_2203_MSK + MSK - 600;
+    long answerAfterMs = 1000;  // < 0 = never
+    long elapsedMs = 0;
+    int rtcWrites = 0;
+    bool running = false;
+
+    void startNtp() { running = true; elapsedMs = 0; }
+    unsigned long ntpUtc() {
+        return (running && answerAfterMs >= 0 && elapsedMs >= answerAfterMs) ? trueUtc : 0;
+    }
+    void stopNtp() { running = false; }
+    void waitMs(unsigned long ms) {
+        elapsedMs += ms;
+        if (elapsedMs % 1000 == 0) { trueUtc++; systemEpoch++; rtcEpoch++; }
+    }
+    void setClock(time_t local) { rtcEpoch = systemEpoch = local; rtcWrites++; }
+    unsigned long lokiStamp() { return TimeSyncLogic::localEpochToUtc(systemEpoch, MSK); }
+};
+
+static bool runSync(FakeNtpIo &io) {
+    time_t local = 0;
+    return TimeSyncLogic::syncFromNtp(io, MSK, 10000, 100, local);
+}
+
+void test_ntp_sync_with_stale_clock_waits_for_the_answer(void) {
+    FakeNtpIo io;
+    TEST_ASSERT_TRUE(runSync(io));
+    TEST_ASSERT_EQUAL_INT(1000, io.elapsedMs);
+    TEST_ASSERT_EQUAL_INT(1, io.rtcWrites);
+    TEST_ASSERT_EQUAL_UINT32(io.trueUtc + MSK, io.systemEpoch);
+    TEST_ASSERT_EQUAL_UINT32(io.trueUtc + MSK, io.rtcEpoch);
+    TEST_ASSERT_FALSE(io.running);
+}
+
+void test_ntp_sync_timeout_changes_nothing(void) {
+    FakeNtpIo io;
+    io.answerAfterMs = -1;
+    TEST_ASSERT_FALSE(runSync(io));
+    TEST_ASSERT_EQUAL_INT(10000, io.elapsedMs);
+    TEST_ASSERT_EQUAL_INT(0, io.rtcWrites);
+    TEST_ASSERT_EQUAL_UINT32(io.trueUtc + MSK - 600, io.systemEpoch);
+    TEST_ASSERT_FALSE(io.running);
+}
+
+void test_ntp_sync_twice_does_not_add_the_offset_twice(void) {
+    FakeNtpIo io;
+    TEST_ASSERT_TRUE(runSync(io));
+    TEST_ASSERT_TRUE(runSync(io));
+    TEST_ASSERT_EQUAL_INT(2, io.rtcWrites);
+    TEST_ASSERT_EQUAL_UINT32(io.trueUtc + MSK, io.systemEpoch);
+}
+
+void test_loki_stamps_are_utc_before_and_after_sync(void) {
+    FakeNtpIo io;
+    io.systemEpoch = io.rtcEpoch = io.trueUtc + MSK;  // correct chip
+    TEST_ASSERT_EQUAL_UINT32(io.trueUtc, io.lokiStamp());
+    TEST_ASSERT_TRUE(runSync(io));
+    TEST_ASSERT_EQUAL_UINT32(io.trueUtc, io.lokiStamp());
+}
+
+void test_ntp_sync_near_midnight_moves_to_next_moscow_day(void) {
+    FakeNtpIo io;
+    io.trueUtc = 1798491599UL;  // 2026-12-28 20:59:59 UTC = 23:59:59 MSK
+    TEST_ASSERT_TRUE(runSync(io));  // the answer comes 1 s later
+    time_t local = io.systemEpoch;
+    struct tm t;
+    gmtime_r(&local, &t);
+    TEST_ASSERT_EQUAL_INT(29, t.tm_mday);
+    TEST_ASSERT_EQUAL_INT(0, t.tm_hour);
+    TEST_ASSERT_EQUAL_INT(0, t.tm_min);
+}
+
+void test_ntp_sync_rejects_an_implausible_answer(void) {
+    FakeNtpIo io;
+    io.trueUtc = 1000;
+    TEST_ASSERT_FALSE(runSync(io));
+    TEST_ASSERT_EQUAL_INT(0, io.rtcWrites);
+}
+
 int main(int argc, char **argv) {
     UNITY_BEGIN();
     RUN_TEST(test_v133_clamp_multiplier_cap_is_14);
@@ -1363,6 +1453,13 @@ int main(int argc, char **argv) {
     RUN_TEST(test_ota_sender_check);
     RUN_TEST(test_ota_sender_check_ignores_forward_and_text);
     RUN_TEST(test_ota_first_update_slice_stops_at_next_update);
+
+    RUN_TEST(test_ntp_sync_with_stale_clock_waits_for_the_answer);
+    RUN_TEST(test_ntp_sync_timeout_changes_nothing);
+    RUN_TEST(test_ntp_sync_twice_does_not_add_the_offset_twice);
+    RUN_TEST(test_loki_stamps_are_utc_before_and_after_sync);
+    RUN_TEST(test_ntp_sync_near_midnight_moves_to_next_moscow_day);
+    RUN_TEST(test_ntp_sync_rejects_an_implausible_answer);
 
     return UNITY_END();
 }

@@ -1,6 +1,7 @@
 #ifndef METRICS_PUSHER_H
 #define METRICS_PUSHER_H
 
+#include "TimeSyncLogic.h"
 #include <Arduino.h>
 #include <HTTPClient.h>
 #include <WiFiClient.h>
@@ -82,7 +83,8 @@ private:
 
         logBuffer[logHead].message = msg;
         logBuffer[logHead].level = level;
-        logBuffer[logHead].epochSeconds = (unsigned long)now - RTC_TIMEZONE_OFFSET_SEC;
+        logBuffer[logHead].epochSeconds =
+            TimeSyncLogic::localEpochToUtc((unsigned long)now, RTC_TIMEZONE_OFFSET_SEC);
         logBuffer[logHead].millisFraction = millis() % 1000;
         logBuffer[logHead].valid = true;
 

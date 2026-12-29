@@ -5,8 +5,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ESP32-S3 smart watering system: 6 valves, 6 rain sensors, 1 pump, 1 plant lamp. Time-based learning, Telegram notifications, web interface.
 
 **Stack**: ESP32-S3-N8R2, LittleFS, ArduinoJson 6.21.0, DS3231 RTC (GPIO 14/3), Adafruit NeoPixel
-**Version**: 1.33.2 (config.h:11, `FIRMWARE_VERSION`)
-**Testing**: 83 native unit tests (`test/test_native_all.cpp`) (desktop, no hardware)
+**Version**: 1.33.3 (config.h:11, `FIRMWARE_VERSION`)
+**Testing**: 89 native unit tests (`test/test_native_all.cpp`) (desktop, no hardware)
 
 ## Build & Deploy
 
@@ -68,6 +68,7 @@ All logic lives in `include/*.h` as inline headers. Source files (`src/main.cpp`
 - `PlantLightController.h` — relay control with auto schedule (22:00-07:00)
 - `api_handlers.h` — web API endpoints (inline, registered in main.cpp)
 - `DS3231RTC.h` — RTC time source (no NTP), battery voltage, temperature
+- `TimeSyncLogic.h` — pure `/settime` NTP sync and local-to-UTC math (native tests)
 - `MetricsPusher.h` — Prometheus metrics + Loki log push (Core 0)
 - `DebugHelper.h` — debug logging: `debug()` routes to Loki via `g_metricsLog` callback, `debugImportant()` routes to both Telegram and Loki
 - `ota.h` — LAN upload page `/firmware`, `/status`
@@ -240,7 +241,7 @@ All external services run on a single VPS. SSH: `ssh user1@203.0.113.12`
 7. millis() overflow ~49 days is handled throughout
 8. Halt mode is NOT persistent across reboots
 9. Overflow flag resets on boot (not persistent)
-10. DS3231 is sole time source (no NTP dependency)
+10. DS3231 is sole time source (no NTP dependency). System epoch = Moscow local time and no TZ is set. NTP runs only inside `/settime` (`TimeSyncLogic.h`); never use `configTime()`, and `sntp_sync_time` is overridden in main.cpp so SNTP cannot set the system time
 11. LED is GPIO 48 (not 2)
 12. Plant light relay is active-low (`PLANT_LIGHT_ACTIVE_HIGH = false`)
 13. WiFi reconnection must use `WiFi.disconnect(true)` before `WiFi.begin()` — omitting cleanup corrupts the ESP32 WiFi driver
@@ -251,7 +252,7 @@ All external services run on a single VPS. SSH: `ssh user1@203.0.113.12`
 
 ## Testing & Debug
 
-**Native tests**: `pio test -e native` — 83 tests (`test/test_native_all.cpp`) covering state transitions, timeouts, learning math, safety scenarios, plant light schedule, per-valve config
+**Native tests**: `pio test -e native` — 89 tests (`test/test_native_all.cpp`) covering state transitions, timeouts, learning math, safety scenarios, plant light schedule, per-valve config, NTP sync
 **HW test firmware**: `platformio run -t upload -e esp32-s3-devkitc-1-test`
 **Serial menu** (115200): H=help, L=LED, P=pump, 1-6/A/Z=valves, R/M/S=sensors, W/N=water level, T/I=RTC, F=full sequence, X=emergency
 **Debug patterns**: ═══ (state), brain (learning), sparkle (baseline), clock (auto), check (success), ERROR (fail)

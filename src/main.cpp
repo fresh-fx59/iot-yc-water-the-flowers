@@ -20,10 +20,14 @@
 #include <LittleFS.h>
 #include <Wire.h>
 #include <time.h>
+#include <atomic>
+#include <esp_netif.h>
+#include <esp_sntp.h>
 
 // Project headers
 #include <config.h>
 #include <DS3231RTC.h>
+#include <TimeSyncLogic.h>
 #include <ValveController.h>
 #include <WateringSystem.h>
 #include <NetworkManager.h>
@@ -88,45 +92,58 @@ void networkTask(void* parameter) {
 
 // ============================================
 // NTP Time Sync Helper
-// Syncs RTC with NTP server (Moscow timezone: UTC+3)
+// Syncs DS3231 and system time with NTP (Moscow local time, UTC+3)
 // ============================================
+static std::atomic<uint32_t> ntpAnswerUtc(0);
+
+// Replaces the weak ESP-IDF default, which calls settimeofday() with UTC.
+// Our system time is Moscow local time, so SNTP must never set it: keep the
+// answer only. Runs in the lwIP task.
+extern "C" void sntp_sync_time(struct timeval *tv) {
+    ntpAnswerUtc = static_cast<uint32_t>(tv->tv_sec);
+}
+
+// Do not use configTime() here: it sets TZ, which shifts the meaning of the
+// system time, and it leaves SNTP running.
+struct EspNtpIo {
+    void startNtp() {
+        esp_netif_init();
+        sntp_stop();
+        ntpAnswerUtc = 0;
+        sntp_setoperatingmode(SNTP_OPMODE_POLL);
+        sntp_setservername(0, "pool.ntp.org");
+        sntp_setservername(1, "time.google.com");
+        sntp_setservername(2, "time.cloudflare.com");
+        sntp_init();
+    }
+    unsigned long ntpUtc() { return ntpAnswerUtc; }
+    void stopNtp() { sntp_stop(); }
+    void waitMs(unsigned long ms) { delay(ms); }
+    void setClock(time_t local) {
+        DS3231RTC::setTime(local);
+        // Re-sync ESP32 system time from RTC (ensures consistency)
+        DS3231RTC::setSystemTimeFromRTC();
+    }
+};
+
 bool syncTimeFromNTP() {
     DebugHelper::debug("🌐 Syncing time from NTP...");
 
-    // Moscow timezone: UTC+3, no DST
-    const long gmtOffset_sec = 3 * 3600;
-    const int daylightOffset_sec = 0;
-
-    // Configure NTP (pool.ntp.org with fallbacks)
-    configTime(gmtOffset_sec, daylightOffset_sec, "pool.ntp.org", "time.google.com", "time.cloudflare.com");
-
-    // Wait for time to be set (max 10 seconds)
-    int retries = 0;
-    while (retries < 20) {
-        time_t now = time(nullptr);
-        if (now > 1640000000) { // Jan 2022 - sanity check
-            // Time successfully obtained from NTP
-            struct tm *timeinfo = localtime(&now);
-            char buffer[30];
-            strftime(buffer, sizeof(buffer), "%Y-%m-%d %H:%M:%S", timeinfo);
-
-            DebugHelper::debug("✓ NTP time obtained: " + String(buffer));
-
-            // Set RTC from NTP time
-            DS3231RTC::setTime(now);
-
-            // Re-sync ESP32 system time from RTC (ensures consistency)
-            DS3231RTC::setSystemTimeFromRTC();
-
-            DebugHelper::debug("✓ RTC synchronized with NTP");
-            return true;
-        }
-        delay(500);
-        retries++;
+    EspNtpIo io;
+    time_t local = 0;
+    // Wait for a real answer (max 10 seconds)
+    if (!TimeSyncLogic::syncFromNtp(io, RTC_TIMEZONE_OFFSET_SEC, 10000, 100, local)) {
+        DebugHelper::debugImportant("❌ NTP sync timeout - check internet connection");
+        return false;
     }
 
-    DebugHelper::debugImportant("❌ NTP sync timeout - check internet connection");
-    return false;
+    struct tm timeinfo;
+    gmtime_r(&local, &timeinfo);
+    char buffer[30];
+    strftime(buffer, sizeof(buffer), "%Y-%m-%d %H:%M:%S", &timeinfo);
+    DebugHelper::debug("✓ NTP time obtained: " + String(buffer));
+    DebugHelper::debug("✓ RTC synchronized with NTP");
+    return true;
 }
 
 // ============================================
